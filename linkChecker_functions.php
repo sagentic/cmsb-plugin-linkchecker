@@ -34,8 +34,8 @@ function linkChecker_loadPluginSettings(): array
 		'checkPhoneLinks' => true,
 		'reportRedirects' => true,
 		'scheduledScan' => true,
-		'scanFrequency' => 'daily',
-		'emailNotifications' => true,
+		'scanFrequency' => 'weekly',
+		'emailNotifications' => false,
 		'emailOnlyOnProblems' => true,
 		'notificationEmail' => '',
 		'requestTimeout' => 10,
@@ -95,6 +95,12 @@ function linkChecker_savePluginSettings(array $settings): bool
  */
 function linkChecker_getBaseUrl(): string
 {
+	// Prefer the CMS Website URL setting: under cron.php (command line) there is no HTTP_HOST or HTTPS
+	$websiteUrl = (string) \settings('websiteUrl');
+	if (preg_match('~^https?://~i', $websiteUrl)) {
+		return rtrim($websiteUrl, '/');
+	}
+
 	$protocol = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') ? 'https' : 'http';
 	$host = $_SERVER['HTTP_HOST'] ?? $_SERVER['SERVER_NAME'] ?? 'localhost';
 	return $protocol . '://' . $host;
@@ -924,8 +930,8 @@ function linkChecker_sendNotificationEmail(array $results): void
 	$hasProblems = ($results['broken'] + $results['invalid'] + $results['timeouts']) > 0;
 	if ($settings['emailOnlyOnProblems'] && !$hasProblems) return;
 
-	$to = $settings['notificationEmail'] ?: getAdminEmail();
-	$domain = $_SERVER['HTTP_HOST'];
+	$to = $settings['notificationEmail'] ?: linkChecker_getAdminEmail();
+	$domain = linkChecker_getSiteHost();
 	$subject = "Link Checker Report: {$domain}";
 
 	// Build email body
@@ -940,11 +946,16 @@ function linkChecker_sendNotificationEmail(array $results): void
 
 	if ($hasProblems) {
 		$body .= "Action Required: Log into the CMS to view and fix broken links.\n";
-		$adminUrl = \settings('adminUrl') ?? '/cmsb/';
-		$body .= "Dashboard: https://{$domain}{$adminUrl}?_pluginAction=linkChecker_adminDashboard\n";
+		$body .= "Dashboard: " . \settings('adminUrl') . "?_pluginAction=linkChecker_adminDashboard\n";
 	}
 
-	mail($to, $subject, $body);
+	// Send through CMS mail settings (never PHP mail())
+	\sendMessage([
+		'from'    => \settings('adminEmail'),
+		'to'      => $to,
+		'subject' => $subject,
+		'text'    => $body,
+	]);
 }
 
 /**
@@ -954,8 +965,18 @@ function linkChecker_sendNotificationEmail(array $results): void
  */
 function linkChecker_getAdminEmail(): string
 {
-	global $SETTINGS;
-	return $SETTINGS['adminEmail'] ?? 'admin@' . $_SERVER['HTTP_HOST'];
+	return \settings('adminEmail') ?: 'admin@' . linkChecker_getSiteHost();
+}
+
+/**
+ * Get the site's hostname (works under cron.php, where there is no HTTP_HOST)
+ *
+ * @return string Hostname, e.g. www.example.com
+ */
+function linkChecker_getSiteHost(): string
+{
+	$host = parse_url((string) \settings('websiteUrl'), PHP_URL_HOST);
+	return $host ?: ($_SERVER['HTTP_HOST'] ?? $_SERVER['SERVER_NAME'] ?? 'localhost');
 }
 
 /**

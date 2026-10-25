@@ -1,5 +1,21 @@
 # Link Checker Plugin - Changelog
 
+\*\*\* October 24, 2026 - Version 1.02
+
+BUG FIXES
+
+-   Scheduled scans and cleanup never ran from cron. They were registered below the plugin's command-line check, and `webadmin/cron.php` runs from the command line, so the jobs only appeared on the Background Tasks page. They are now registered before that check
+-   Scheduled scan runs at a time unique to each site between 0:00 and 4:59 (cleanup an hour later), so sites on the same server don't all scan at once
+-   Notification emails now send through the CMS mail settings (`sendMessage()`) instead of PHP `mail()`
+-   Fixed a call to an undefined `getAdminEmail()` when no notification address is set
+-   The base URL, email subject and Dashboard link no longer depend on HTTP_HOST, which doesn't exist under cron. They use the CMS Website URL and Admin URL settings
+-   Both tasks create their tables first if they don't exist yet, and return a summary line for the Background Tasks log
+
+CHANGED DEFAULTS (sites that saved their own settings keep them)
+
+-   Scan Frequency: weekly (was daily)
+-   Email Notifications: off (was on)
+
 \*\*\* January 16, 2026 - Version 1.01
 
 NEW FEATURES

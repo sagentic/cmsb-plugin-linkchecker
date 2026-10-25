@@ -62,8 +62,8 @@ All settings are configured through the admin interface at **Plugins > Link Chec
 | Check Phone Links      | Validate tel: format                          | Enabled              |
 | Check for Redirects    | Report 301/302 redirects as warnings          | Enabled              |
 | Scheduled Scan         | Enable automatic scanning                     | Enabled              |
-| Scan Frequency         | How often to scan (daily/weekly/monthly)      | Daily                |
-| Email Notifications    | Send email reports                            | Enabled              |
+| Scan Frequency         | How often to scan (daily/weekly/monthly)      | Weekly               |
+| Email Notifications    | Send email reports                            | Disabled             |
 | Email Only On Problems | Only email when issues found                  | Enabled              |
 | Notification Email     | Email address (falls back to admin email)     | (admin email)        |
 | Request Timeout        | HTTP timeout in seconds                       | 10                   |
@@ -269,13 +269,13 @@ It extracts:
 
 The plugin registers two cron jobs with CMSB's cron system:
 
-1. **Link Checker - Scheduled Scan** (runs daily at midnight)
+1. **Link Checker - Scheduled Scan** (runs daily at a time unique to each site between 0:00 and 4:59)
 
     - Checks if a scan is due based on your frequency setting (daily/weekly/monthly)
     - Only scans if enough time has passed since last scan
-    - Sends email notification after completion
+    - Sends email notification after completion (if enabled)
 
-2. **Link Checker - Cleanup Old Results** (runs daily at 1 AM)
+2. **Link Checker - Cleanup Old Results** (runs an hour after the scheduled scan)
     - Removes old scan results based on retention setting
     - Keeps database clean and performant
 
