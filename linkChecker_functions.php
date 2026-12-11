@@ -466,52 +466,32 @@ function linkChecker_autoAddToIgnoreList(string $domain, int $httpCode): void
 /**
  * Make HTTP request to check URL
  *
+ * A link is only reported broken after it fails a GET as well as the HEAD, and a server
+ * error or dropped connection gets one more GET a few seconds later. Many servers answer
+ * HEAD wrongly, and a one-off 502 or 503 isn't a broken link.
+ *
  * @param string $url URL to check
  * @return array Status result with success, httpCode, error, redirectUrl
  */
 function linkChecker_httpCheck(string $url): array
 {
-	$settings = linkChecker_loadPluginSettings();
-
 	// Try HEAD request first (faster)
-	$ch = curl_init();
-	curl_setopt_array($ch, [
-		CURLOPT_URL => $url,
-		CURLOPT_RETURNTRANSFER => true,
-		CURLOPT_NOBODY => true,  // HEAD request only
-		CURLOPT_TIMEOUT => $settings['requestTimeout'],
-		CURLOPT_CONNECTTIMEOUT => 5,
-		CURLOPT_FOLLOWLOCATION => false,  // Don't auto-follow redirects
-		CURLOPT_USERAGENT => $settings['userAgent'],
-		CURLOPT_SSL_VERIFYPEER => true,
-	]);
+	$response = linkChecker_httpRequest($url, true);
 
-	curl_exec($ch);
-	$httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
-	$redirectUrl = curl_getinfo($ch, CURLINFO_REDIRECT_URL);
-	$error = curl_error($ch);
-	curl_close($ch);
-
-	// If HEAD request returned 405 (Method Not Allowed), retry with GET
-	if ($httpCode === 405) {
-		$ch = curl_init();
-		curl_setopt_array($ch, [
-			CURLOPT_URL => $url,
-			CURLOPT_RETURNTRANSFER => true,
-			CURLOPT_NOBODY => false,  // GET request
-			CURLOPT_TIMEOUT => $settings['requestTimeout'],
-			CURLOPT_CONNECTTIMEOUT => 5,
-			CURLOPT_FOLLOWLOCATION => false,
-			CURLOPT_USERAGENT => $settings['userAgent'],
-			CURLOPT_SSL_VERIFYPEER => true,
-		]);
-
-		curl_exec($ch);
-		$httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
-		$redirectUrl = curl_getinfo($ch, CURLINFO_REDIRECT_URL);
-		$error = curl_error($ch);
-		curl_close($ch);
+	// HEAD didn't get a good answer: ask again with GET
+	if (!linkChecker_isGoodResponse($response)) {
+		$response = linkChecker_httpRequest($url, false);
 	}
+
+	// A server error or dropped connection is often temporary: wait and try once more
+	if (linkChecker_isRetryableResponse($response)) {
+		sleep(3);
+		$response = linkChecker_httpRequest($url, false);
+	}
+
+	$httpCode    = $response['httpCode'];
+	$redirectUrl = $response['redirectUrl'];
+	$error       = $response['error'];
 
 	if ($error) {
 		if (strpos($error, 'timed out') !== false) {
@@ -530,6 +510,60 @@ function linkChecker_httpCheck(string $url): array
 	}
 
 	return ['status' => 'broken', 'httpCode' => $httpCode];
+}
+
+/**
+ * Make one HEAD or GET request without following redirects
+ *
+ * @param string $url URL to request
+ * @param bool $headOnly True for HEAD, false for GET
+ * @return array httpCode, redirectUrl, error
+ */
+function linkChecker_httpRequest(string $url, bool $headOnly): array
+{
+	$settings = linkChecker_loadPluginSettings();
+
+	$ch = curl_init();
+	curl_setopt_array($ch, [
+		CURLOPT_URL => $url,
+		CURLOPT_RETURNTRANSFER => true,
+		CURLOPT_NOBODY => $headOnly,
+		CURLOPT_TIMEOUT => $settings['requestTimeout'],
+		CURLOPT_CONNECTTIMEOUT => 5,
+		CURLOPT_FOLLOWLOCATION => false,  // Don't auto-follow redirects
+		CURLOPT_USERAGENT => $settings['userAgent'],
+		CURLOPT_SSL_VERIFYPEER => true,
+	]);
+
+	curl_exec($ch);
+	$response = [
+		'httpCode'    => (int) curl_getinfo($ch, CURLINFO_HTTP_CODE),
+		'redirectUrl' => (string) curl_getinfo($ch, CURLINFO_REDIRECT_URL),
+		'error'       => curl_error($ch),
+	];
+	curl_close($ch);
+
+	return $response;
+}
+
+/**
+ * Did the request get an answer that needs no second look (2xx or 3xx)?
+ */
+function linkChecker_isGoodResponse(array $response): bool
+{
+	return !$response['error'] && $response['httpCode'] >= 200 && $response['httpCode'] < 400;
+}
+
+/**
+ * Is it worth asking once more? Server errors (5xx) and dropped connections are, timeouts
+ * aren't (they'd only double the wait) and neither are 4xx answers.
+ */
+function linkChecker_isRetryableResponse(array $response): bool
+{
+	if ($response['error']) {
+		return strpos($response['error'], 'timed out') === false;
+	}
+	return $response['httpCode'] >= 500 || $response['httpCode'] === 0;
 }
 
 /**
@@ -888,7 +922,8 @@ function linkChecker_runManualScan(array $selectedTables = []): array
 	try {
 		$results = linkChecker_performScan($selectedTables, $scanId);
 		linkChecker_completeScanRecord($scanId, $results);
-		return $results;
+		if (!$selectedTables) linkChecker_markResolvedResults($scanId);
+		return $results + ['scanId' => $scanId];
 	} catch (\Exception $e) {
 		linkChecker_failScanRecord($scanId, $e->getMessage());
 		throw $e;
@@ -907,11 +942,38 @@ function linkChecker_runScheduledScan(): array
 	try {
 		$results = linkChecker_performScan([], $scanId);
 		linkChecker_completeScanRecord($scanId, $results);
-		return $results;
+		linkChecker_markResolvedResults($scanId);
+		return $results + ['scanId' => $scanId];
 	} catch (\Exception $e) {
 		linkChecker_failScanRecord($scanId, $e->getMessage());
 		throw $e;
 	}
+}
+
+/**
+ * Mark problems from earlier scans as fixed when a full scan no longer finds them
+ * (the link was corrected, removed, or was only down for a while). Without this an old
+ * problem stays on the Dashboard after the link works again.
+ *
+ * @param int $scanId The full scan that just finished
+ */
+function linkChecker_markResolvedResults(int $scanId): void
+{
+	global $TABLE_PREFIX;
+
+	$scan = \mysql_get('_linkchecker_scans', $scanId);
+	if (!$scan || empty($scan['startTime'])) return;
+
+	$table = "{$TABLE_PREFIX}_linkchecker_results";
+	\mysqli()->query(\mysql_escapef("
+		UPDATE `$table` old
+		   SET old.`fixed` = 1, old.`fixedDate` = NOW()
+		 WHERE old.`fixed` = 0 AND old.`ignored` = 0 AND old.`scanDate` < ?
+		   AND NOT EXISTS (
+		       SELECT 1 FROM (SELECT `tableName`, `recordNum`, `fieldName`, `url` FROM `$table` WHERE `scanDate` = ?) cur
+		        WHERE cur.`tableName` = old.`tableName` AND cur.`recordNum` = old.`recordNum`
+		          AND cur.`fieldName` = old.`fieldName` AND cur.`url` = old.`url`)",
+		$scan['startTime'], $scan['startTime']));
 }
 
 /**
@@ -934,6 +996,17 @@ function linkChecker_sendNotificationEmail(array $results): void
 	$domain = linkChecker_getSiteHost();
 	$subject = "Link Checker Report: {$domain}";
 
+	// The links this scan found
+	$problems = [];
+	if (!empty($results['scanId'])) {
+		$scan = \mysql_get('_linkchecker_scans', (int) $results['scanId']);
+		if ($scan) {
+			$problems = \mysql_select('_linkchecker_results', \mysql_escapef(
+				"`scanDate` = ? AND `status` IN ('broken','invalid','timeout') ORDER BY `tableName`, `recordNum` LIMIT 25",
+				$scan['startTime']));
+		}
+	}
+
 	// Build email body
 	$body = "Link Checker Scan Results for {$domain}\n";
 	$body .= "Scan Date: " . date('Y-m-d H:i:s') . "\n\n";
@@ -944,8 +1017,16 @@ function linkChecker_sendNotificationEmail(array $results): void
 	$body .= "- Invalid Format: {$results['invalid']}\n";
 	$body .= "- Timeouts: {$results['timeouts']}\n\n";
 
+	if ($problems) {
+		$body .= "Problems Found:\n";
+		foreach ($problems as $p) {
+			$body .= "- {$p['url']} (" . linkChecker_describeProblem($p) . ", {$p['tableName']} #{$p['recordNum']})\n";
+		}
+		$body .= "\n";
+	}
+
 	if ($hasProblems) {
-		$body .= "Action Required: Log into the CMS to view and fix broken links.\n";
+		$body .= "Action Required: Log into the CMS to recheck, fix or ignore these links.\n";
 		$body .= "Dashboard: " . \settings('adminUrl') . "?_pluginAction=linkChecker_adminDashboard\n";
 	}
 
@@ -956,6 +1037,18 @@ function linkChecker_sendNotificationEmail(array $results): void
 		'subject' => $subject,
 		'text'    => $body,
 	]);
+}
+
+/**
+ * Describe a problem result in a few words, e.g. "HTTP 404" or "Timed out"
+ */
+function linkChecker_describeProblem(array $result): string
+{
+	return match ($result['status']) {
+		'timeout' => 'Timed out',
+		'invalid' => 'Invalid format',
+		default   => $result['httpCode'] ? "HTTP {$result['httpCode']}" : ($result['errorMessage'] ?: 'No response'),
+	};
 }
 
 /**

@@ -1,5 +1,17 @@
 # Link Checker Plugin - Changelog
 
+\*\*\* December 11, 2026 - Version 1.03
+
+CMS BUILDER 4.0 AND FIXES
+
+-   Read-only pages (dashboard, lists, forms, help) are registered with `allowGetWithParams`, so links and bookmarks to them open again under CMS Builder 4.0 instead of showing its "Run this plugin action?" page. This also fixes the Dashboard link in notification emails
+-   Actions that change something run only from a post with the CSRF token. Their links post (`data-method="post"`), and opening one as a plain link shows a confirm page first (Quick Scan, Clear Old Scans, Clear Results)
+-   A link is reported broken only after it fails a GET as well as the HEAD, and a server error (5xx) or dropped connection gets one more try a few seconds later. A website that was down for a moment no longer shows as broken
+-   A full scan marks problems from earlier scans as fixed when it no longer finds them, so a link that works again leaves the Dashboard on its own
+-   The notification email lists the problem links found (up to 25), with the record each one is in
+-   Fixed: daily scans ran every other day. The cron job found the last scan a second short of 24 hours old; the due check now allows an hour's slack
+-   Works on CMS Builder 3.84 and 4.0
+
 \*\*\* October 24, 2026 - Version 1.02
 
 BUG FIXES

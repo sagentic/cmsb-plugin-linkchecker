@@ -2,7 +2,7 @@
 /*
 Plugin Name: Link Checker
 Description: Scans database content for broken links, missing images, and malformed contact links
-Version: 1.02
+Version: 1.03
 CMS Version Required: 3.50
 Author: Sagentic Web Design
 Author URI: https://www.sagentic.com
@@ -10,7 +10,7 @@ Author URI: https://www.sagentic.com
 
 // Plugin constants
 $GLOBALS['LINKCHECKER_PLUGIN'] = true;
-$GLOBALS['LINKCHECKER_VERSION'] = '1.02';
+$GLOBALS['LINKCHECKER_VERSION'] = '1.03';
 
 // Load helper functions
 require_once __DIR__ . '/linkChecker_functions.php';
@@ -37,12 +37,12 @@ if (defined('IS_CMS_ADMIN')) {
 	require_once __DIR__ . '/linkChecker_admin.php';
 
 	// Register plugin menu pages
-	pluginAction_addHandlerAndLink(t('Dashboard'), 'linkChecker_adminDashboard', 'admins');
-	pluginAction_addHandlerAndLink(t('Scan Results'), 'linkChecker_adminResults', 'admins');
-	pluginAction_addHandlerAndLink(t('Run Scan'), 'linkChecker_adminRunScan', 'admins');
-	pluginAction_addHandlerAndLink(t('Settings'), 'linkChecker_adminSettings', 'admins');
-	pluginAction_addHandlerAndLink(t('Scan History'), 'linkChecker_adminHistory', 'admins');
-	pluginAction_addHandlerAndLink(t('Help'), 'linkChecker_adminHelp', 'admins');
+	pluginAction_addHandlerAndLink(t('Dashboard'), 'linkChecker_adminDashboard', 'admins', 'allowGetWithParams'); // GET is read-only: shows the dashboard. Changes need a post with the CSRF token
+	pluginAction_addHandlerAndLink(t('Scan Results'), 'linkChecker_adminResults', 'admins', 'allowGetWithParams'); // GET is read-only: shows the results. Changes need a post with the CSRF token
+	pluginAction_addHandlerAndLink(t('Run Scan'), 'linkChecker_adminRunScan', 'admins', 'allowGetWithParams'); // GET is read-only: shows the scan form. Changes need a post with the CSRF token
+	pluginAction_addHandlerAndLink(t('Settings'), 'linkChecker_adminSettings', 'admins', 'allowGetWithParams'); // GET is read-only: shows the settings form. Changes need a post with the CSRF token
+	pluginAction_addHandlerAndLink(t('Scan History'), 'linkChecker_adminHistory', 'admins', 'allowGetWithParams'); // GET is read-only: shows the scan history. Changes need a post with the CSRF token
+	pluginAction_addHandlerAndLink(t('Help'), 'linkChecker_adminHelp', 'admins', 'allowGetWithParams'); // GET is read-only: shows the help page. Changes need a post with the CSRF token
 }
 
 /**
@@ -74,16 +74,18 @@ function linkChecker_scheduledScan(): string
 	if (!$lastScan) {
 		$shouldScan = true;
 	} else {
-		$lastScanTime = strtotime($lastScan);
+		// The cron job runs at the same minute each day and the last scan is timed when it
+		// finished, so allow an hour's slack or a daily scan only runs every other day
+		$sinceLastScan = time() - strtotime($lastScan) + 3600;
 		switch ($frequency) {
 			case 'daily':
-				$shouldScan = (time() - $lastScanTime) >= 86400;
+				$shouldScan = $sinceLastScan >= 86400;
 				break;
 			case 'weekly':
-				$shouldScan = (time() - $lastScanTime) >= 604800;
+				$shouldScan = $sinceLastScan >= 604800;
 				break;
 			case 'monthly':
-				$shouldScan = (time() - $lastScanTime) >= 2592000;
+				$shouldScan = $sinceLastScan >= 2592000;
 				break;
 		}
 	}

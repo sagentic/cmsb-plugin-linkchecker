@@ -304,8 +304,11 @@ Email sent when:
 Email includes:
 
 -   Summary statistics
+-   The problem links found (up to 25), with the record each one is in
 -   Direct link to dashboard
 -   Date/time of scan
+
+A link is reported broken only after it fails a GET as well as the HEAD request. A server error (5xx) or dropped connection gets one more try a few seconds later. A full scan marks problems from earlier scans as fixed when it no longer finds them.
 
 ## HTTP Response Codes
 

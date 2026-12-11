@@ -83,6 +83,29 @@ function linkChecker_getAdvancedActions(): array
 }
 
 /**
+ * Lets a change run only from a form post with the CSRF token (CMS 3.84 and 4.x). A plain link, a
+ * bookmark or an Advanced Commands choice (the CMS redirects those, so they arrive as GET) shows a
+ * confirm page instead, whose button posts the same values with the token.
+ */
+function linkChecker_requirePost(string $title, string $message): void
+{
+	if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
+		\security_dieOnInvalidCsrfToken();
+		return;
+	}
+	$hiddenFields = [];
+	foreach ($_GET as $name => $value) {
+		if (is_string($value) && $name !== '_csrf') { $hiddenFields[] = ['name' => $name, 'value' => $value]; }
+	}
+	\adminUI([
+		'PAGE_TITLE'    => [t('Plugins') => '?menu=admin&action=plugins', $title],
+		'HIDDEN_FIELDS' => $hiddenFields,
+		'BUTTONS'       => [['name' => '_confirmPost', 'label' => t('Continue')]],
+		'CONTENT'       => '<p>' . \htmlencode($message) . '</p><p><a href="?_pluginAction=linkChecker_adminDashboard">' . t('Cancel') . '</a></p>',
+	]);
+}
+
+/**
  * Dashboard page - Main plugin overview
  */
 function linkChecker_adminDashboard(): void
@@ -90,15 +113,16 @@ function linkChecker_adminDashboard(): void
 	global $SETTINGS;
 
 	// Handle form submissions
-	// Note: These GET actions rely on CMSB's referer checking for CSRF protection
-	// security_dieOnInvalidCsrfToken() only works with POST requests
+	// Changes run only from a post with the CSRF token, see linkChecker_requirePost()
 	if (($_REQUEST['_action'] ?? '') === 'quickScan') {
+		linkChecker_requirePost(t('Quick Scan'), t('Run a quick scan now?'));
 		linkChecker_runLinkCheck();
 		linkChecker_setFlashNotice(t('Quick scan completed'));
 		\redirectBrowserToURL('?_pluginAction=' . __FUNCTION__);
 	}
 
 	if (($_REQUEST['_action'] ?? '') === 'clearOldScans') {
+		linkChecker_requirePost(t('Clear Old Scans'), t('Clear the old scan history?'));
 		linkChecker_cleanupOldScans();
 		linkChecker_setFlashNotice(t('Old scan history cleared'));
 		\redirectBrowserToURL('?_pluginAction=' . __FUNCTION__);
@@ -135,6 +159,7 @@ function linkChecker_adminDashboard(): void
 
 	if (($_REQUEST['_action'] ?? '') === 'clearResults') {
 		if (($_REQUEST['_confirm'] ?? '') === 'yes') {
+			linkChecker_requirePost(t('Clear Results'), t('Permanently delete all results and scan history?'));
 			$count = linkChecker_clearAllResults();
 			linkChecker_setFlashNotice(sprintf(t('Cleared %d link check results'), $count));
 			\redirectBrowserToURL('?_pluginAction=' . __FUNCTION__);
@@ -156,7 +181,7 @@ function linkChecker_adminDashboard(): void
 			$content .= '</div>';
 
 			$content .= '<p>';
-			$content .= '<a href="?_pluginAction=' . __FUNCTION__ . '&_action=clearResults&_confirm=yes" class="btn btn-danger">';
+			$content .= '<a href="?_pluginAction=' . __FUNCTION__ . '&_action=clearResults&_confirm=yes" data-method="post" class="btn btn-danger">';
 			$content .= '<i class="fa fa-trash" aria-hidden="true"></i> ' . t('Yes, Clear All Results');
 			$content .= '</a> ';
 			$content .= '<a href="?_pluginAction=' . __FUNCTION__ . '" class="btn btn-default">' . t('Cancel') . '</a>';
@@ -280,7 +305,7 @@ function linkChecker_adminDashboard(): void
 	$content .= '<p class="help-block" style="margin-top:0;margin-bottom:15px">' . t('Quick Scan only rechecks previously broken links, making it faster than a full scan. Use this to verify if reported issues have been fixed.') . '</p>';
 
 	$content .= '<div style="margin-bottom:20px">';
-	$content .= '<a href="?_pluginAction=' . __FUNCTION__ . '&_action=quickScan" class="btn btn-primary"><i class="fa-duotone fa-solid fa-magnifying-glass" aria-hidden="true"></i> ' . t('Run Quick Scan') . '</a> ';
+	$content .= '<a href="?_pluginAction=' . __FUNCTION__ . '&_action=quickScan" data-method="post" class="btn btn-primary"><i class="fa-duotone fa-solid fa-magnifying-glass" aria-hidden="true"></i> ' . t('Run Quick Scan') . '</a> ';
 	$content .= '<a href="?_pluginAction=linkChecker_adminResults" class="btn btn-default"><i class="fa-duotone fa-solid fa-list" aria-hidden="true"></i> ' . t('View All Results') . '</a> ';
 	$content .= '<a href="?_pluginAction=linkChecker_adminSettings" class="btn btn-default"><i class="fa-duotone fa-solid fa-gear" aria-hidden="true"></i> ' . t('Settings') . '</a>';
 	$content .= '</div>';
@@ -598,7 +623,7 @@ function linkChecker_adminResults(): void
 	$content .= '<div class="col-sm-6 text-right">';
 	$content .= '<form method="post" id="bulkActionForm" style="display:inline-block">';
 	$content .= '<input type="hidden" name="_pluginAction" value="linkChecker_adminResults">';
-	$content .= '<input type="hidden" name="_CSRFToken" value="' . \htmlencode($_SESSION['_CSRFToken'] ?? '') . '">';
+	$content .= '<input type="hidden" name="_csrf" value="' . \htmlencode($_SESSION['_csrf'] ?? '') . '">';
 	$content .= '<select name="bulkAction" id="bulkAction" class="form-control" style="width:150px;display:inline-block;margin-right:5px">';
 	$content .= '<option value="">' . t('Bulk Actions') . '</option>';
 	$content .= '<option value="markFixed">' . t('Mark as Fixed') . '</option>';
