@@ -327,7 +327,7 @@ A link is reported broken only after it fails a GET as well as the HEAD request.
 
 ## Requirements
 
--   CMS Builder 3.50 or higher
+-   CMS Builder 3.84 or higher (CMS Builder 4.0 supported)
 -   PHP 8.0 or higher
 -   cURL extension enabled
 -   Write access to plugin directory (for settings storage)
