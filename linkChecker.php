@@ -2,7 +2,7 @@
 /*
 Plugin Name: Link Checker
 Description: Scans database content for broken links, missing images, and malformed contact links
-Version: 1.03
+Version: 1.04
 CMS Version Required: 3.50
 Author: Sagentic Web Design
 Author URI: https://www.sagentic.com

@@ -202,11 +202,35 @@ function linkChecker_getTextFieldsFromSchema(array $schema): array
 	foreach ($schema as $fieldName => $field) {
 		if (!is_array($field)) continue;
 		$fieldType = $field['type'] ?? '';
+		if (!empty($field['isEncrypted'])) continue;   // ciphertext holds no links (1.04)
 		if (in_array($fieldType, ['wysiwyg', 'textbox', 'textfield'])) {
 			$textFields[] = $fieldName;
 		}
 	}
 	return $textFields;
+}
+
+/**
+ * The rows a scan reads: `num` plus the given text fields, 100 at a time (1.04, 2026-12-16). Never whole rows, so a large
+ * table stays within the memory limit and encrypted columns are never loaded or decrypted.
+ */
+function linkChecker_contentRows(string $tableName, array $textFields, int $batch = 100): \Generator
+{
+	global $TABLE_PREFIX;
+	$cols = ['`num`'];
+	foreach ($textFields as $f) {
+		if (preg_match('/^\w+$/', $f)) { $cols[] = "`$f`"; }
+	}
+	$table = '`' . $TABLE_PREFIX . \DB::getBaseTable($tableName) . '`';
+	if (!preg_match('/^`\w+`$/', $table)) { return; }
+	$last = 0;
+	do {
+		$res = \mysqli()->query('SELECT ' . implode(', ', $cols) . " FROM $table WHERE `num` > $last ORDER BY `num` LIMIT $batch");
+		if (!($res instanceof \mysqli_result)) { return; }
+		$n = 0;
+		while ($row = $res->fetch_assoc()) { $n++; $last = (int) $row['num']; yield $row; }
+		$res->free();
+	} while ($n === $batch);
 }
 
 /**
@@ -859,9 +883,7 @@ function linkChecker_performScan(array $tables, int $scanId): array
 		if (empty($textFields)) continue;
 
 		$results['tablesScanned']++;
-		$records = \mysql_select($tableName, "1=1");
-
-		foreach ($records as $record) {
+		foreach (linkChecker_contentRows($tableName, $textFields) as $record) {
 			$results['recordsScanned']++;
 
 			foreach ($textFields as $fieldName) {

@@ -1,5 +1,12 @@
 # Link Checker Plugin - Changelog
 
+\*\*\* December 16, 2026 - Version 1.04
+
+BUG FIXES
+
+-   Scans read each table 100 records at a time, and only the record number and the text fields, so a large table no longer runs the scheduled scan out of memory
+-   Encrypted fields are skipped and never decrypted, which ends the "cannot decrypt" warnings in the Developer Log
+
 \*\*\* December 11, 2026 - Version 1.03
 
 CMS BUILDER 4.0 AND FIXES
